@@ -1,125 +1,113 @@
-const UTF8Decoder = require('./lib/utf8-decoder')
-const PassThroughDecoder = require('./lib/pass-through-decoder')
-const errors = require('./lib/errors')
+const buffer = require('#buffer')
+const { getEncoding } = require('./lib/encodings')
 
-const { TransformStream } = require('bare-stream/web')
-
+// https://encoding.spec.whatwg.org/#interface-textencoder
 exports.TextEncoder = class TextEncoder {
+  // The label is an extension, as the WHATWG TextEncoder only encodes UTF-8.
+  constructor(label = 'utf-8') {
+    this._encoding = getEncoding(label)
+  }
+
   // https://encoding.spec.whatwg.org/#dom-textencoder-encoding
   get encoding() {
-    return 'utf-8'
+    return this._encoding.name
   }
 
   // https://encoding.spec.whatwg.org/#dom-textencoder-encode
-  encode(input) {
-    return Buffer.from(input)
+  encode(input = '') {
+    return buffer.encode(`${input}`, this._encoding.buffer)
   }
 
   // https://encoding.spec.whatwg.org/#dom-textencoder-encodeinto
   encodeInto(input, destination) {
-    if (ArrayBuffer.isView(destination)) {
-      destination = Buffer.from(destination.buffer, destination.byteOffset, destination.byteLength)
-    } else {
-      destination = Buffer.from(destination)
-    }
+    input = `${input}`
+    destination = toBytes(destination)
 
-    return {
-      read: input.length,
-      written: destination.write(input)
-    }
+    const encoding = this._encoding
+    const length = destination.byteLength
+
+    const read =
+      Math.floor(input.length * encoding.maxBytesPerUnit) <= length
+        ? input.length
+        : encoding.readLength(input, length)
+
+    const written = buffer.encodeInto(input.slice(0, read), destination, encoding.buffer)
+
+    return { read, written }
   }
 }
 
+// https://encoding.spec.whatwg.org/#interface-textdecoder
 exports.TextDecoder = class TextDecoder {
-  // https://encoding.spec.whatwg.org/#dom-textdecoder
-  constructor(label = 'utf-8') {
-    this.encoding = getEncoding(label)
+  constructor(label = 'utf-8', options = {}) {
+    this._encoding = getEncoding(label)
+    this._ignoreBOM = options.ignoreBOM === true
+    this._bomSeen = false
+    this._pending = null
+  }
 
-    switch (this.encoding) {
-      case 'utf-8':
-        this.decoder = new UTF8Decoder()
-        break
-      default:
-        this.decoder = new PassThroughDecoder(this.encoding)
-        break
-    }
+  // https://encoding.spec.whatwg.org/#dom-textdecoder-encoding
+  get encoding() {
+    return this._encoding.name
+  }
+
+  // https://encoding.spec.whatwg.org/#dom-textdecoder-ignorebom
+  get ignoreBOM() {
+    return this._ignoreBOM
   }
 
   // https://encoding.spec.whatwg.org/#dom-textdecoder-decode
   decode(input, options = {}) {
-    const result = this.decoder.decode(input)
+    const stream = options.stream === true
+    const encoding = this._encoding
 
-    if (options.stream) return result
+    let bytes = toBytes(input)
 
-    return result + this.decoder.flush()
-  }
-}
+    if (this._pending !== null) {
+      bytes = concat(this._pending, bytes)
+      this._pending = null
+    }
 
-// https://encoding.spec.whatwg.org/#interface-textencoderstream
-exports.TextEncoderStream = class TextEncoderStream {
-  constructor() {
-    const encoder = new exports.TextEncoder()
+    const end = stream ? encoding.completeLength(bytes) : bytes.byteLength
 
-    this._transform = new TransformStream({
-      // https://encoding.spec.whatwg.org/#encode-and-enqueue-a-chunk
-      transform(chunk, controller) {
-        controller.enqueue(encoder.encode(chunk))
+    if (end < bytes.byteLength) {
+      // Copied, as the input may be a Buffer, whose slice() does not copy.
+      this._pending = new Uint8Array(bytes.subarray(end))
+      bytes = bytes.subarray(0, end)
+    }
+
+    let result = buffer.decode(bytes, encoding.buffer)
+
+    // https://encoding.spec.whatwg.org/#concept-td-serialize
+    if (!this._bomSeen && result.length > 0) {
+      this._bomSeen = true
+
+      if (!this._ignoreBOM && encoding.bom && result.charCodeAt(0) === 0xfeff) {
+        result = result.slice(1)
       }
-    })
-  }
+    }
 
-  get encoding() {
-    return 'utf-8'
-  }
+    if (!stream) this._bomSeen = false
 
-  get readable() {
-    return this._transform.readable
-  }
-
-  get writable() {
-    return this._transform.writable
+    return result
   }
 }
 
-// https://encoding.spec.whatwg.org/#textdecoderstream
-exports.TextDecoderStream = class TextDecoderStream {
-  constructor() {
-    const decoder = new exports.TextDecoder('utf-8')
+function toBytes(input) {
+  if (input instanceof Uint8Array) return input
 
-    this._transform = new TransformStream({
-      // https://encoding.spec.whatwg.org/#decode-and-enqueue-a-chunk
-      transform(chunk, controller) {
-        const value = decoder.decode(chunk, { stream: true })
-        if (value) controller.enqueue(value)
-      }
-    })
+  if (ArrayBuffer.isView(input)) {
+    return new Uint8Array(input.buffer, input.byteOffset, input.byteLength)
   }
 
-  get encoding() {
-    return 'utf-8'
-  }
-
-  get readable() {
-    return this._transform.readable
-  }
-
-  get writable() {
-    return this._transform.writable
-  }
+  return new Uint8Array(input)
 }
 
-// https://encoding.spec.whatwg.org/#concept-encoding-get
-function getEncoding(label) {
-  switch (label.trim().toLowerCase()) {
-    case 'unicode-1-1-utf-8':
-    case 'unicode11utf8':
-    case 'unicode11utf8':
-    case 'unicode20utf8':
-    case 'utf-8':
-    case 'utf8':
-    case 'x-unicode20utf8':
-      return 'utf-8'
-    default:
-      throw errors.INVALID_LABEL(`The label '${label}' is not a valid encoding`)
-  }
+function concat(a, b) {
+  const result = new Uint8Array(a.byteLength + b.byteLength)
+
+  result.set(a)
+  result.set(b, a.byteLength)
+
+  return result
 }

@@ -4,7 +4,7 @@ declare class EncodingError extends Error {
   readonly code: string
 
   /**
-   * The label passed to `TextDecoder` is not a valid encoding.
+   * The label passed to `TextEncoder` or `TextDecoder` is not a supported encoding.
    * @param msg - The error message.
    * @returns An `EncodingError` with `code` set to `'INVALID_LABEL'`, for the caller to throw.
    */
