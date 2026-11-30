@@ -1,3 +1,5 @@
-node_modules/
-sandbox/
+node_modules
+sandbox.js
+sandbox
+coverage
 package-lock.json

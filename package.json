@@ -17,6 +17,13 @@
       "default": "./lib/errors.js"
     }
   },
+  "imports": {
+    "#buffer": {
+      "bare": "./lib/buffer.js",
+      "node": "./lib/buffer.js",
+      "default": "./lib/buffer/portable.js"
+    }
+  },
   "files": [
     "index.js",
     "index.d.ts",
@@ -25,7 +32,11 @@
     "lib"
   ],
   "scripts": {
-    "test": "prettier . --check && bare test.js"
+    "format": "prettier --write . && lunte --fix",
+    "lint": "prettier --check . && lunte",
+    "test": "npm run test:bare && npm run test:node",
+    "test:bare": "brittle-bare --coverage test.js",
+    "test:node": "brittle-node --coverage test.js"
   },
   "repository": {
     "type": "git",
@@ -38,8 +49,9 @@
   },
   "homepage": "https://github.com/holepunchto/bare-encoding#readme",
   "devDependencies": {
-    "brittle": "^3.1.1",
-    "prettier": "^3.3.3",
+    "brittle": "^3.3.2",
+    "lunte": "^1.6.0",
+    "prettier": "^3.4.2",
     "prettier-config-holepunch": "^2.0.0"
   },
   "peerDependencies": {
@@ -49,8 +61,5 @@
     "bare-buffer": {
       "optional": true
     }
-  },
-  "dependencies": {
-    "bare-stream": "^2.12.0"
   }
 }
